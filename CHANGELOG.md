@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- A trash round can be deleted for good, or the whole trash emptied, from the
+  window (Trash) or with `whysync empty-trash`. Both ask first and delete only
+  the rounds that were shown.
+- Deleting from the trash is refused while a round is moving files into it.
+- The empty trash page shows the pair's own keep days instead of always 30.
+
 ## 0.2.0
 
 - A pair that has not finished a round for 7 days (setting) is reported once.

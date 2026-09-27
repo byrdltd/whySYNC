@@ -9,6 +9,7 @@ import time
 
 from whysync import __version__, actions, config, status, trash
 from whysync.daemon import AlreadyRunning, Daemon
+from whysync.fmt import size
 from whysync.i18n import init_language, t, tn
 
 HELD_SHOWN = 20
@@ -215,7 +216,7 @@ def cmd_restore(args) -> int:
         return 2
     try:
         result = trash.restore(pair, args.round, args.paths or None)
-    except trash.RestoreError as exc:
+    except trash.TrashError as exc:
         print(t(exc.key, **exc.params), file=sys.stderr)
         return 2
     for rel, dest in result.restored:
@@ -223,6 +224,37 @@ def cmd_restore(args) -> int:
     for rel, error in result.failed:
         print(f"  ✗ {rel}: {error}", file=sys.stderr)
     print(tn("cli.restored", len(result.restored), renamed=result.renamed))
+    return 1 if result.failed else 0
+
+
+def cmd_empty_trash(args) -> int:
+    pair = _pair_or_fail(args.id)
+    if pair is None:
+        return 2
+    found = {r.name: r for r in trash.rounds(pair)}
+    unknown = [name for name in args.rounds if name not in found]
+    if unknown:
+        print(t("restore.no_round", round=unknown[0]), file=sys.stderr)
+        return 2
+    chosen = [found[name] for name in args.rounds] if args.rounds else list(found.values())
+    if not chosen:
+        print(t("cli.trash_empty", id=pair.id))
+        return 0
+    print(tn("cli.trash_delete_list", len(chosen), id=pair.id, files=sum(len(r.files) for r in chosen),
+             size=size(sum(r.size for r in chosen))))
+    if not args.yes:
+        answer = input(t("cli.confirm_delete")).strip().lower()
+        if answer not in ("y", "yes", "e", "evet"):
+            print(t("cli.cancelled"))
+            return 1
+    try:
+        result = trash.delete(pair, [r.name for r in chosen])
+    except trash.TrashError as exc:
+        print(t(exc.key, **exc.params), file=sys.stderr)
+        return 2
+    for name, error in result.failed:
+        print(f"  ✗ {name}: {error}", file=sys.stderr)
+    print(tn("cli.trash_deleted", len(result.deleted), id=pair.id))
     return 1 if result.failed else 0
 
 
@@ -297,6 +329,11 @@ def build_parser() -> argparse.ArgumentParser:
     restore_cmd.add_argument("round")
     restore_cmd.add_argument("paths", nargs="*")
     restore_cmd.set_defaults(func=cmd_restore)
+    empty_cmd = sub.add_parser("empty-trash", help=t("cli.cmd.empty_trash"))
+    empty_cmd.add_argument("id")
+    empty_cmd.add_argument("rounds", nargs="*")
+    empty_cmd.add_argument("-y", "--yes", action="store_true", help=t("cli.arg.yes"))
+    empty_cmd.set_defaults(func=cmd_empty_trash)
 
     sub.add_parser("daemon", help=t("cli.cmd.daemon")).set_defaults(func=cmd_daemon)
     sub.add_parser("gui", help=t("cli.cmd.gui")).set_defaults(func=cmd_gui)

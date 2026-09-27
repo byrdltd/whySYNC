@@ -60,6 +60,11 @@ side that gets mirrored; from there they reach the target again. If a file
 already exists at its old place it stays, and the restored copy gets the round
 in its name.
 
+Rounds leave the trash after the days set for the pair (30 by default). To free
+the space sooner, delete a single round or empty the whole trash (the window's
+Trash, or `whysync empty-trash`); that is for good. While a round is moving
+files into the trash, deleting is refused until it finishes.
+
 ## Install
 
 Arch Linux (AUR):
@@ -92,6 +97,7 @@ whysync repair photos    # copy again files whose contents differ from the sourc
 whysync pause photos | resume photos | remove photos
 whysync trash photos     # deleted / overwritten files, round by round
 whysync restore photos 2026-09-23T16-02-03 [PATH...]
+whysync empty-trash photos [ROUND...]   # delete rounds for good; all of them without ROUND
 journalctl --user -u whysync -f
 ```
 

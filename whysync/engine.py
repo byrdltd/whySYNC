@@ -12,9 +12,12 @@ The safety rules (README, Safety) are enforced here:
   through.
 * The real run is locked to the planned deletion count with
   ``--max-delete``; files deleted between plan and run wait for the next round.
+* The real run holds the pair's trash lock, so emptying the trash from the
+  window or the CLI never removes a round rsync is still filling.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import re
@@ -22,11 +25,12 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from whysync import safecopy
+from whysync import paths, safecopy
 from whysync.config import TRASH_DIRNAME, Pair
 
 STAMP_FORMAT = "%Y-%m-%dT%H-%M-%S"
@@ -214,6 +218,30 @@ def _tail(text: str, lines: int = 20) -> str:
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
+class TrashBusy(Exception):
+    """A round is writing into the pair's trash right now."""
+
+
+@contextmanager
+def trash_lock(pair: Pair, wait: bool = True) -> Iterator[None]:
+    """Held while a round fills the trash and while the trash is emptied.
+
+    Lives in the runtime folder, not on the target: nothing is written to a
+    disk just to take it. `wait=False` raises TrashBusy instead of waiting.
+    """
+    path = paths.runtime_dir() / f"trash-{pair.id}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(path, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError as exc:
+            raise TrashBusy() from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def _new_backup_dir(pair: Pair, now: float) -> str:
     base = time.strftime(STAMP_FORMAT, time.localtime(now))
     name, n = base, 2
@@ -257,14 +285,15 @@ def run_sync(
     if approved != plan.fingerprint and (reason := hold_reason(pair, plan, first_round)):
         return Outcome("held", reason=reason, plan=plan)
 
-    backup_dir = _new_backup_dir(pair, time.time() if now is None else now)
-    cmd = _command(pair, dry=False, max_delete=len(plan.deletions), backup_dir=backup_dir, checksum=checksum)
     report({"phase": "copy", "files_total": plan.creates + plan.updates, "bytes_total": plan.bytes,
             "files_done": 0, "bytes_done": 0, "rate": 0})
-    try:
-        code, out, err = _run(pair, cmd, on_proc, lambda update: report({"phase": "copy", **update}))
-    except OSError:
-        return Outcome("blocked", reason="reason.target_missing", plan=plan)
+    with trash_lock(pair):
+        backup_dir = _new_backup_dir(pair, time.time() if now is None else now)
+        cmd = _command(pair, dry=False, max_delete=len(plan.deletions), backup_dir=backup_dir, checksum=checksum)
+        try:
+            code, out, err = _run(pair, cmd, on_proc, lambda update: report({"phase": "copy", **update}))
+        except OSError:
+            return Outcome("blocked", reason="reason.target_missing", plan=plan)
     done = parse_output(out)
     trash = Path(pair.target) / backup_dir
     outcome = Outcome(
