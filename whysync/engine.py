@@ -136,16 +136,19 @@ def _command(pair: Pair, *, dry: bool, max_delete: int = 0, backup_dir: str = ""
     return cmd
 
 
-# --info=progress2, e.g. "  94,371,957  99%   41.88MB/s    0:00:02 (xfr#28, to-chk=1975/2004)"
-_PROGRESS = re.compile(r"^\s*([\d,]+)\s+\d+%\s+([\d.]+)([kMGT]?B)/s\s+\S+(?:\s+\(xfr#(\d+),)?")
+# --info=progress2, e.g. "  94,371,957  99%   41.88MB/s    0:00:02 (xfr#28, to-chk=1975/2004)";
+# newer rsync writes the byte count as "94,371,957B".
+_PROGRESS = re.compile(r"^\s*([\d,]+)B?\s+\d+%\s+([\d.]+)([kMGT]?B)/s\s+\S+(?:\s+\(xfr#(\d+),)?")
 _RATE_UNIT = {"B": 1, "kB": 1024, "MB": 1024**2, "GB": 1024**3, "TB": 1024**4}
 _STAT_FILES = re.compile(r"^Number of files: [\d,]+ \(reg: ([\d,]+)")
 _STAT_BYTES = re.compile(r"^Total transferred file size: ([\d,]+) bytes")
 
 
-def parse_output(text: str) -> Plan:
+def parse_output(lines: list[str]) -> Plan:
+    """`lines` as rsync wrote them: a name may hold a newline once decoded,
+    so the output is never joined and split again."""
     plan = Plan()
-    for line in text.splitlines():
+    for line in lines:
         code, name = line[:_ITEM_WIDTH].rstrip(), line[_ITEM_WIDTH:]
         if code == "*deleting":
             plan.deletions.append(name)
@@ -171,13 +174,26 @@ def parse_progress(line: str) -> dict | None:
     return update
 
 
+# rsync writes a byte it finds unprintable in a name as "\#" + three octal
+# digits: in the C locale that includes UTF-8 continuation bytes 0x80-0x9F
+# ("Ş" is C5 9E), in any locale a newline. A "\#" that is really in a name
+# comes out as "\#134#", so turning every escape back into its byte is exact.
+_ESCAPED_BYTE = re.compile(rb"\\#([0-3][0-7]{2})")
+
+
 def _decode(raw: bytes) -> str:
+    """A line of rsync output, with names exactly as they are on disk.
+
+    Bytes that are not UTF-8 stay as surrogates (surrogateescape), so a name
+    still maps back to its path; `status` makes them readable for showing.
+    """
+    raw = _ESCAPED_BYTE.sub(lambda m: bytes([int(m.group(1), 8)]), raw)
     return raw.decode("utf-8", "surrogateescape")
 
 
 def _run(
     pair: Pair, cmd: list[str], on_proc: Callable | None, on_progress: Callable | None = None,
-) -> tuple[int, str, str]:
+) -> tuple[int, list[str], str]:
     env = {**os.environ, "LC_ALL": "C"}
     # cwd=target root: if the root is gone Popen raises and rsync never starts.
     proc = subprocess.Popen(
@@ -211,7 +227,7 @@ def _run(
         lines.append(_decode(pending))
     proc.wait()
     drain.join()
-    return proc.returncode, "\n".join(lines), _decode(b"".join(errors))
+    return proc.returncode, lines, _decode(b"".join(errors))
 
 
 def _tail(text: str, lines: int = 20) -> str:

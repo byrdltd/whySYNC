@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+- A file whose name has Ş, ğ, Ç, Ö or Ü no longer stops its pair with
+  "internal error"; keeping target-only files with such names works too.
+- A file name that is not valid UTF-8 is synced and shown with � in place of
+  the unreadable bytes.
+- The copy progress (bytes and speed) shows again with newer rsync versions.
+
 ## 0.3.0
 
 - A trash round can be deleted for good, or the whole trash emptied, from the

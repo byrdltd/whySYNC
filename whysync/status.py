@@ -32,7 +32,7 @@ class StatusBoard:
             entry = self._pairs.setdefault(pair_id, {})
             if "state" in fields and fields["state"] != entry.get("state"):
                 entry["since"] = time.time()
-            entry.update(fields)
+            entry.update(_readable(fields))
             self._write()
 
     def remove(self, pair_id: str) -> None:
@@ -56,6 +56,19 @@ class StatusBoard:
     def _write(self) -> None:
         data = {"schema": SCHEMA, "daemon": self._daemon, "pairs": self._pairs}
         paths.write_atomic(self._path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def _readable(value):
+    """status.json is only for showing. A file name that is not UTF-8 arrives
+    with its raw bytes as surrogates (see engine._decode); they cannot be
+    written as UTF-8 and show as U+FFFD instead."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    if isinstance(value, dict):
+        return {key: _readable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_readable(item) for item in value]
+    return value
 
 
 def stale_days(pair: Pair, st: dict, now: float | None = None) -> int:
